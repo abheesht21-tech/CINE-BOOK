@@ -1,0 +1,4 @@
+target/
+movies.db
+.git/
+.vscode/
