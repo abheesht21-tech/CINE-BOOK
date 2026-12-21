@@ -1,0 +1,109 @@
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * SERVICE LAYER - business rules and validation. The UI talks only to services,
+ * services talk to DAOs, DAOs talk to the database (layered architecture).
+ */
+class AuthService {
+    private final UserDao userDao = new UserDao();
+
+    User login(String username, String password) throws AuthException {
+        try {
+            User user = userDao.find(username.trim(), password);
+            if (user == null) throw new AuthException("Invalid username or password.");
+            return user;
+        } catch (SQLException e) {
+            throw new AuthException("Database error: " + e.getMessage());
+        }
+    }
+
+    void register(String fullName, String username, String password) throws AuthException {
+        if (fullName.isBlank() || username.isBlank()) throw new AuthException("Name and username are required.");
+        if (password.length() < 6) throw new AuthException("Password must be at least 6 characters.");
+        try {
+            userDao.create(fullName.trim(), username.trim(), password, Role.CUSTOMER);
+        } catch (SQLException e) {
+            throw new AuthException(String.valueOf(e.getMessage()).contains("UNIQUE")
+                    ? "That username is already taken." : "Database error: " + e.getMessage());
+        }
+    }
+}
+
+class CinemaService {
+    private final MovieDao movieDao = new MovieDao();
+    private final ShowDao showDao = new ShowDao();
+    private final BookingDao bookingDao = new BookingDao();
+
+    private static AppException db(SQLException e) { return new AppException("Database error: " + e.getMessage()); }
+
+    // ----- browsing -----
+    List<Movie> movies() throws AppException {
+        try { return movieDao.all(); } catch (SQLException e) { throw db(e); }
+    }
+
+    List<Show> shows(int movieId) throws AppException {
+        try { return showDao.all().stream().filter(s -> s.movie().id() == movieId).toList(); }
+        catch (SQLException e) { throw db(e); }
+    }
+
+    Set<String> bookedSeats(int showId) throws AppException {
+        try { return bookingDao.bookedSeats(showId); } catch (SQLException e) { throw db(e); }
+    }
+
+    // ----- customer -----
+    int book(User user, Show show, List<String> seats, String mode, String detail) throws AppException {
+        if (seats.isEmpty()) throw new AppException("Select at least one seat.");
+        Payment payment = Payment.of(mode, show.price() * seats.size(), detail);   // factory
+        payment.process();                                                         // polymorphic call
+        try {
+            return bookingDao.create(user.getId(), show.id(), seats, payment.amount(), payment.mode());
+        } catch (SQLException e) {
+            if (String.valueOf(e.getMessage()).contains("UNIQUE"))
+                throw new SeatUnavailableException("Sorry, one of those seats was just taken. Please pick again.");
+            throw db(e);
+        }
+    }
+
+    List<Booking> bookingsOf(int userId) throws AppException {
+        try { return bookingDao.forUser(userId); } catch (SQLException e) { throw db(e); }
+    }
+
+    void cancel(int bookingId, int userId) throws AppException {
+        try {
+            if (!bookingDao.cancel(bookingId, userId)) throw new AppException("Booking not found.");
+        } catch (SQLException e) { throw db(e); }
+    }
+
+    // ----- admin -----
+    void addMovie(String title, String genre, String duration) throws AppException {
+        if (title.isBlank()) throw new AppException("Movie title is required.");
+        try {
+            movieDao.add(title.trim(), genre.trim(), Integer.parseInt(duration.trim()));
+        } catch (NumberFormatException e) {
+            throw new AppException("Duration must be a number of minutes.");
+        } catch (SQLException e) { throw db(e); }
+    }
+
+    void deleteMovie(Movie movie) throws AppException {
+        try { movieDao.delete(movie.id()); } catch (SQLException e) { throw db(e); }
+    }
+
+    void addShow(Movie movie, String time, String price) throws AppException {
+        if (movie == null || time.isBlank()) throw new AppException("Choose a movie and enter the show time.");
+        try {
+            showDao.add(movie.id(), time.trim(), Double.parseDouble(price.trim()));
+        } catch (NumberFormatException e) {
+            throw new AppException("Price must be a number.");
+        } catch (SQLException e) { throw db(e); }
+    }
+
+    List<Booking> allBookings() throws AppException {
+        try { return bookingDao.all(); } catch (SQLException e) { throw db(e); }
+    }
+
+    double revenue() throws AppException {
+        try { return bookingDao.revenue(); } catch (SQLException e) { throw db(e); }
+    }
+}
