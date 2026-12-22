@@ -50,14 +50,14 @@ record Movie(int id, String title, String genre, int duration) {
     @Override public String toString() { return title + " (" + duration + " min)"; }
 }
 
-record Show(int id, Movie movie, String time, double price) {
-    @Override public String toString() { return time + "  -  Rs." + (int) price; }
+record Show(int id, Movie movie, String theatre, String time, double price) {
+    @Override public String toString() { return theatre + "  |  " + time + "  -  Rs." + (int) price; }
 }
 
 record Booking(int id, String customer, String movie, String time, String seats,
-               double total, String mode, String created) {
+               double total, String mode, String created, String theatre) {
     @Override public String toString() {
-        return "#" + id + "  " + customer + "  |  " + movie + "  " + time
+        return "#" + id + "  " + customer + "  |  " + movie + "  " + theatre + "  " + time
                 + "  |  " + seats + "  |  Rs." + (int) total + "  |  " + mode;
     }
 }

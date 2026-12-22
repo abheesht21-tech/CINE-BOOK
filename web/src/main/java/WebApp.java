@@ -1,6 +1,7 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -151,6 +152,23 @@ public class WebApp {
                                     admin ? "/reports" : "/bookings", "Back to Bookings")));
                 }
             }
+            case "GET /ticket.pdf" -> {
+                Integer bid = parseIntOrNull(val(q, "id"));
+                if (bid == null) {
+                    send(ex, 400, page(u, admin ? "/reports" : "/bookings",
+                            errorCard("Invalid ticket ID", "We could not locate that booking.",
+                                    admin ? "/reports" : "/bookings", "View Bookings")));
+                    return;
+                }
+                try {
+                    Booking booking = cinema.bookingById(bid, u);
+                    sendPdf(ex, booking.id(), ticketPdf(booking));
+                } catch (AppException e) {
+                    send(ex, 404, page(u, admin ? "/reports" : "/bookings",
+                            errorCard("Ticket not found", "This ticket does not exist or belongs to another account.",
+                                    admin ? "/reports" : "/bookings", "Back to Bookings")));
+                }
+            }
 
             // ----- admin -----
             case "GET /admin" -> send(ex, 200, page(u, "/admin", flash(q) + adminPage()));
@@ -163,7 +181,7 @@ public class WebApp {
                 return "Movie and its scheduled shows were deleted.";
             });
             case "POST /admin/addShow" -> act(ex, "/admin", () -> {
-                cinema.addShow(movie(Integer.parseInt(val(f, "movieId"))), val(f, "time"), val(f, "price"));
+                cinema.addShow(movie(Integer.parseInt(val(f, "movieId"))), val(f, "theatre"), val(f, "time"), val(f, "price"));
                 return "New showtime added.";
             });
             case "GET /reports" -> send(ex, 200, page(u, "/reports", flash(q) + reportsPage()));
@@ -271,6 +289,7 @@ public class WebApp {
                 .append("<div class='eyebrow'><span class='dot-live'></span> Now Showing</div>")
                 .append("<h1>Experience Cinema in Comfort.</h1>")
                 .append("<p>Pick a movie, select your ideal seats on our interactive hall map, and get an instant digital pass with GST breakdown.</p>")
+                .append("<a class='btn alt sm' href='#mysuru-theatres'>Explore Mysuru theatres ↓</a>")
                 .append("</div><div class='hero-stats'>")
                 .append("<div class='hero-stat'><strong class='num'>").append(movies.size()).append("</strong><span>Movies</span></div>")
                 .append("<div class='hero-stat'><strong class='num'>").append(allShows.size()).append("</strong><span>Shows</span></div>")
@@ -295,12 +314,16 @@ public class WebApp {
             String genre = (m.genre() == null || m.genre().isBlank()) ? "Feature" : m.genre().trim();
             String gCls = genreClass(genre);
             String initial = m.title().isEmpty() ? "C" : m.title().substring(0, 1).toUpperCase(Locale.ENGLISH);
+            String imageUrl = posterUrl(m);
             List<Show> shows = byMovie.getOrDefault(m.id(), List.of());
 
             b.append("<article class='movie-card' data-title='").append(esc(m.title()))
                     .append("' data-genre='").append(esc(genre)).append("'>")
-                    .append("<div class='poster ").append(gCls).append("'>")
-                    .append("<div class='poster-top'><span class='badge gold'>").append(esc(genre)).append("</span>")
+                    .append("<div class='poster ").append(gCls).append("'>");
+            if (!imageUrl.isBlank()) {
+                b.append("<img class='poster-art' src='").append(esc(imageUrl)).append("' alt='' loading='lazy'>");
+            }
+            b.append("<div class='poster-top'><span class='badge gold'>").append(esc(genre)).append("</span>")
                     .append("<span class='badge num'>").append(formatDuration(m.duration())).append("</span></div>")
                     .append("<span class='poster-wm'>").append(esc(initial)).append("</span>")
                     .append("<div class='poster-monogram'>").append(esc(m.title())).append("</div></div>")
@@ -321,7 +344,8 @@ public class WebApp {
                     String availText = left == 0 ? "Housefull" : left + " of " + SEATS_PER_SHOW + " seats left";
                     b.append("<a class='show-chip").append(left == 0 ? " soldout" : "")
                             .append("' href='/show?id=").append(s.id()).append("'>")
-                            .append("<div><span class='st-time'>").append(esc(s.time())).append("</span>")
+                            .append("<div><span class='st-theatre'>").append(esc(s.theatre())).append("</span>")
+                            .append("<span class='st-time'>").append(esc(s.time())).append("</span>")
                             .append("<span class='st-avail ").append(availCls).append("'>").append(availText).append("</span></div>")
                             .append("<span class='st-price num'>").append(money(s.price())).append(" →</span></a>");
                 }
@@ -338,6 +362,27 @@ public class WebApp {
             b.append("<div class='card empty-state' id='movies-empty-filter' style='display:none'>")
                     .append("<h3>No matching movies</h3><p>Try clearing your search or choosing another genre.</p></div>");
         }
+        b.append("<section class='theatre-section' id='mysuru-theatres'><div class='page-head'><div>")
+                .append("<div class='eyebrow'>Find your screen</div><h2>Theatres in Mysuru</h2>")
+                .append("<p>Browse the movies and sample showtimes listed at each cinema.</p></div></div>")
+                .append("<div class='theatre-grid'>");
+        for (String theatre : CinemaService.THEATRES) {
+            b.append("<article class='card venue-card'><div class='venue-heading'>")
+                    .append("<span class='venue-icon' aria-hidden='true'>").append(iconFilm()).append("</span>")
+                    .append("<div><h3>").append(esc(theatre)).append("</h3><span class='muted'>Mysuru</span></div></div>")
+                    .append("<ul class='venue-movies'>");
+            boolean hasShows = false;
+            for (Show show : allShows) {
+                if (!show.theatre().equals(theatre)) continue;
+                hasShows = true;
+                b.append("<li><a href='/show?id=").append(show.id()).append("'><span>")
+                        .append(esc(show.movie().title())).append("</span><small>")
+                        .append(esc(show.time())).append(" · ").append(money(show.price())).append("</small></a></li>");
+            }
+            if (!hasShows) b.append("<li class='muted venue-empty'>No showtimes listed yet.</li>");
+            b.append("</ul></article>");
+        }
+        b.append("</div></section>");
         return b.toString();
     }
 
@@ -352,6 +397,7 @@ public class WebApp {
                 .append(" data-price='").append(s.price()).append("'")
                 .append(" data-gst-rate='").append(CinemaService.GST_RATE).append("'")
                 .append(" data-movie='").append(esc(s.movie().title())).append("'")
+                .append(" data-theatre='").append(esc(s.theatre())).append("'")
                 .append(" data-time='").append(esc(s.time())).append("'>")
                 .append("<input type='hidden' name='showId' value='").append(s.id()).append("'>")
                 .append("<div class='booking-layout'>");
@@ -363,6 +409,7 @@ public class WebApp {
                 .append("<h1>").append(esc(s.movie().title())).append("</h1>")
                 .append("<div class='theater-meta'>")
                 .append("<span class='badge gold'>").append(esc(genre)).append("</span>")
+                .append("<span class='badge blue'>").append(esc(s.theatre())).append("</span>")
                 .append("<span class='badge'>").append(esc(s.time())).append("</span>")
                 .append("<span class='badge num'>").append(money(s.price())).append(" / seat</span>")
                 .append("<span class='badge green num' id='avail-count'>").append(left).append(" of ").append(SEATS_PER_SHOW).append(" available</span>")
@@ -499,6 +546,7 @@ public class WebApp {
         String json = "{\"id\":" + x.id()
                 + ",\"code\":\"" + escJson(code) + "\""
                 + ",\"movie\":\"" + escJson(x.movie()) + "\""
+                + ",\"theatre\":\"" + escJson(x.theatre()) + "\""
                 + ",\"time\":\"" + escJson(x.time()) + "\""
                 + ",\"customer\":\"" + escJson(x.customer()) + "\""
                 + ",\"created\":\"" + escJson(createdNice) + "\""
@@ -521,10 +569,12 @@ public class WebApp {
                 .append("<div class='ticket-title'>").append(esc(x.movie())).append("</div>")
                 .append("<p class='muted' style='margin:0;font-size:13.5px'>Show this digital ticket at the cinema entrance for quick scan-in.</p>")
                 .append("<div class='ticket-meta-grid'>")
+                .append("<div class='tm-item'><label>Theatre</label><strong>").append(esc(x.theatre())).append("</strong></div>")
                 .append("<div class='tm-item'><label>Showtime</label><strong>").append(esc(x.time())).append("</strong></div>")
                 .append("<div class='tm-item'><label>Customer</label><strong>").append(esc(x.customer())).append("</strong></div>")
                 .append("<div class='tm-item'><label>Booking ID</label><strong class='mono'>").append(esc(code)).append(" <span class='muted' style='font-size:12px'>(#").append(x.id()).append(")</span></strong></div>")
                 .append("<div class='tm-item'><label>Booked On</label><strong>").append(esc(createdNice)).append("</strong></div>")
+                .append("<div class='tm-item'><label>Paid Via</label><strong>").append(esc(x.mode())).append("</strong></div>")
                 .append("</div>")
                 .append("<div class='tm-item'><label>Seats (").append(seats.size()).append(")</label>")
                 .append("<div class='seat-chips' style='min-height:auto;margin-top:6px'>").append(seatChips).append("</div></div>")
@@ -553,6 +603,9 @@ public class WebApp {
                 .append("<button type='button' class='btn alt lg' id='download-ticket-btn'>")
                 .append("<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='7 10 12 15 17 10'/><line x1='12' y1='15' x2='12' y2='3'/></svg>")
                 .append("Download Ticket PNG</button>")
+                .append("<a class='btn gold lg' href='/ticket.pdf?id=").append(x.id()).append("' download>")
+                .append("<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2'><path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='7 10 12 15 17 10'/><line x1='12' y1='15' x2='12' y2='3'/></svg>")
+                .append("Download Ticket PDF</a>")
                 .append(u.getRole() == Role.ADMIN
                         ? "<a class='btn alt lg' href='/reports'>All Bookings</a>"
                         : "<a class='btn alt lg' href='/movies'>Browse More Movies</a>")
@@ -560,6 +613,171 @@ public class WebApp {
                 .append("<script type='application/json' id='ticket-data'>").append(json).append("</script>")
                 .append("</div>");
         return b.toString();
+    }
+
+    static byte[] ticketPdf(Booking booking) throws IOException {
+        StringBuilder content = new StringBuilder();
+        pdfRect(content, 0, 0, 612, 792, 0.95, 0.96, 0.98);
+        pdfRect(content, 36, 82, 540, 628, 1, 1, 1);
+        pdfRect(content, 418, 82, 158, 528, 0.98, 0.97, 0.94);
+        pdfRect(content, 36, 610, 540, 100, 0.08, 0.09, 0.14);
+        pdfRect(content, 36, 610, 7, 100, 0.90, 0.04, 0.10);
+
+        pdfRect(content, 58, 650, 34, 34, 0.90, 0.04, 0.10);
+        pdfText(content, "CB", 64, 661, 12, "F2", 1, 1, 1);
+        pdfText(content, "CINE-BOOK", 104, 670, 17, "F2", 1, 1, 1);
+        pdfText(content, "DIGITAL MOVIE PASS  /  MYSURU", 104, 652, 8, "F1", 0.78, 0.80, 0.86);
+        pdfRect(content, 433, 653, 119, 27, 0.09, 0.26, 0.19);
+        pdfText(content, "BOOKING CONFIRMED", 444, 663, 8, "F2", 0.49, 0.93, 0.68);
+
+        pdfText(content, "MOVIE ADMISSION", 60, 584, 8, "F2", 0.78, 0.35, 0.15);
+        pdfText(content, truncatePdfText(booking.movie(), 31), 60, 551, 23, "F2", 0.10, 0.11, 0.16);
+        pdfText(content, "THEATRE", 60, 520, 8, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, truncatePdfText(booking.theatre(), 40), 60, 501, 12, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "SHOWTIME", 60, 466, 8, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, truncatePdfText(booking.time(), 38), 60, 447, 12, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "GUEST", 60, 412, 8, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, truncatePdfText(booking.customer(), 38), 60, 393, 12, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "SEATS  (" + sortedSeats(booking.seats()).size() + ")", 60, 358, 8, "F2", 0.48, 0.51, 0.58);
+
+        List<String> seats = sortedSeats(booking.seats());
+        for (int i = 0; i < seats.size(); i++) {
+            double x = 60 + (i % 5) * 46;
+            double y = 329 - (i / 5) * 28;
+            pdfRect(content, x, y, 38, 22, 1, 0.96, 0.87);
+            pdfText(content, seats.get(i), x + 10, y + 7, 9, "F2", 0.57, 0.35, 0.03);
+        }
+
+        pdfLine(content, 60, 298, 395, 298, 0.84, 0.85, 0.88, true);
+        double subtotal = CinemaService.subtotalFromTotal(booking.total());
+        double gst = CinemaService.gstFromTotal(booking.total());
+        pdfText(content, "Base fare", 60, 276, 10, "F1", 0.37, 0.39, 0.45);
+        pdfText(content, pdfMoney(subtotal), 292, 276, 10, "F2", 0.15, 0.16, 0.20);
+        pdfText(content, "GST  (18%)", 60, 253, 10, "F1", 0.37, 0.39, 0.45);
+        pdfText(content, pdfMoney(gst), 292, 253, 10, "F2", 0.15, 0.16, 0.20);
+        pdfLine(content, 60, 230, 395, 230, 0.84, 0.85, 0.88, false);
+        pdfText(content, "TOTAL PAID", 60, 204, 9, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, pdfMoney(booking.total()), 60, 174, 21, "F2", 0.74, 0.42, 0.04);
+        pdfText(content, "Inclusive of 18% GST", 60, 155, 8, "F1", 0.48, 0.51, 0.58);
+
+        pdfLine(content, 416, 106, 416, 600, 0.77, 0.79, 0.83, true);
+        pdfCircle(content, 416, 610, 12, 0.95, 0.96, 0.98);
+        pdfCircle(content, 416, 126, 12, 0.95, 0.96, 0.98);
+        pdfText(content, "YOUR PASS", 438, 580, 8, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, bookingCode(booking.id()), 438, 550, 16, "F2", 0.74, 0.42, 0.04);
+        pdfText(content, "BOOKING ID", 438, 519, 7, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, "#" + booking.id(), 438, 502, 11, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "PAYMENT", 438, 466, 7, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, truncatePdfText(booking.mode(), 18), 438, 448, 10, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "BOOKED ON", 438, 413, 7, "F2", 0.48, 0.51, 0.58);
+        pdfText(content, truncatePdfText(formatCreated(booking.created()), 21), 438, 395, 8, "F2", 0.13, 0.15, 0.20);
+        pdfRect(content, 436, 270, 120, 80, 0.97, 0.97, 0.98);
+        drawPdfBarcode(content, booking.id(), 445, 300);
+        pdfText(content, bookingCode(booking.id()), 454, 280, 8, "F2", 0.13, 0.15, 0.20);
+        pdfText(content, "BOOKING REFERENCE", 438, 254, 6, "F2", 0.48, 0.51, 0.58);
+
+        pdfLine(content, 58, 126, 554, 126, 0.88, 0.89, 0.91, false);
+        pdfText(content, "Please arrive 15 minutes before showtime.", 60, 104, 8, "F1", 0.40, 0.42, 0.47);
+        pdfText(content, "CINE-BOOK  /  MYSURU", 427, 104, 8, "F2", 0.40, 0.42, 0.47);
+
+        byte[] stream = content.toString().getBytes(StandardCharsets.US_ASCII);
+        String[] objects = {
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+                "<< /Length " + stream.length + " >>\nstream\n" + content + "endstream",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        };
+        ByteArrayOutputStream pdf = new ByteArrayOutputStream();
+        pdf.write("%PDF-1.4\n".getBytes(StandardCharsets.US_ASCII));
+        int[] offsets = new int[objects.length + 1];
+        for (int i = 0; i < objects.length; i++) {
+            offsets[i + 1] = pdf.size();
+            pdf.write(((i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n").getBytes(StandardCharsets.US_ASCII));
+        }
+        int xref = pdf.size();
+        pdf.write(("xref\n0 " + offsets.length + "\n0000000000 65535 f \n").getBytes(StandardCharsets.US_ASCII));
+        for (int i = 1; i < offsets.length; i++) {
+            pdf.write(String.format(Locale.ROOT, "%010d 00000 n \n", offsets[i]).getBytes(StandardCharsets.US_ASCII));
+        }
+        pdf.write(("trailer\n<< /Size " + offsets.length + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        return pdf.toByteArray();
+    }
+
+    static void pdfRect(StringBuilder content, double x, double y, double width, double height,
+                        double red, double green, double blue) {
+        content.append(pdfNum(red)).append(' ').append(pdfNum(green)).append(' ').append(pdfNum(blue))
+                .append(" rg\n").append(pdfNum(x)).append(' ').append(pdfNum(y)).append(' ')
+                .append(pdfNum(width)).append(' ').append(pdfNum(height)).append(" re f\n");
+    }
+
+    static void pdfLine(StringBuilder content, double x1, double y1, double x2, double y2,
+                        double red, double green, double blue, boolean dashed) {
+        content.append(pdfNum(red)).append(' ').append(pdfNum(green)).append(' ').append(pdfNum(blue)).append(" RG\n")
+                .append(dashed ? "[3 4] 0 d\n" : "[] 0 d\n")
+                .append(pdfNum(x1)).append(' ').append(pdfNum(y1)).append(" m ")
+                .append(pdfNum(x2)).append(' ').append(pdfNum(y2)).append(" l S\n[] 0 d\n");
+    }
+
+    static void pdfCircle(StringBuilder content, double cx, double cy, double radius,
+                          double red, double green, double blue) {
+        double k = radius * 0.55228475;
+        content.append(pdfNum(red)).append(' ').append(pdfNum(green)).append(' ').append(pdfNum(blue)).append(" rg\n")
+                .append(pdfNum(cx + radius)).append(' ').append(pdfNum(cy)).append(" m ")
+                .append(pdfNum(cx + radius)).append(' ').append(pdfNum(cy + k)).append(' ')
+                .append(pdfNum(cx + k)).append(' ').append(pdfNum(cy + radius)).append(' ')
+                .append(pdfNum(cx)).append(' ').append(pdfNum(cy + radius)).append(" c ")
+                .append(pdfNum(cx - k)).append(' ').append(pdfNum(cy + radius)).append(' ')
+                .append(pdfNum(cx - radius)).append(' ').append(pdfNum(cy + k)).append(' ')
+                .append(pdfNum(cx - radius)).append(' ').append(pdfNum(cy)).append(" c ")
+                .append(pdfNum(cx - radius)).append(' ').append(pdfNum(cy - k)).append(' ')
+                .append(pdfNum(cx - k)).append(' ').append(pdfNum(cy - radius)).append(' ')
+                .append(pdfNum(cx)).append(' ').append(pdfNum(cy - radius)).append(" c ")
+                .append(pdfNum(cx + k)).append(' ').append(pdfNum(cy - radius)).append(' ')
+                .append(pdfNum(cx + radius)).append(' ').append(pdfNum(cy - k)).append(' ')
+                .append(pdfNum(cx + radius)).append(' ').append(pdfNum(cy)).append(" c f\n");
+    }
+
+    static void pdfText(StringBuilder content, String text, double x, double y, int size, String font,
+                        double red, double green, double blue) {
+        content.append(pdfNum(red)).append(' ').append(pdfNum(green)).append(' ').append(pdfNum(blue)).append(" rg\nBT /")
+                .append(font).append(' ').append(size).append(" Tf ").append(pdfNum(x)).append(' ')
+                .append(pdfNum(y)).append(" Td (").append(pdfEscape(text)).append(") Tj ET\n");
+    }
+
+    static void drawPdfBarcode(StringBuilder content, int seed, double x, double y) {
+        double cursor = x;
+        for (int i = 0; i < 32; i++) {
+            int width = ((seed * 17 + i * 31) % 2) + 1;
+            if (i % 2 == 0 || (seed + i) % 5 == 0) {
+                pdfRect(content, cursor, y, width, 32, 0.08, 0.09, 0.11);
+            }
+            cursor += width + 1;
+        }
+    }
+
+    static String pdfMoney(double amount) {
+        return money(amount).replace("₹", "INR ");
+    }
+
+    static String pdfEscape(String value) {
+        String ascii = (value == null ? "" : value)
+                .replace("₹", "INR ")
+                .replace("•", "-")
+                .replace("→", ">");
+        return ascii.replaceAll("[^\\x20-\\x7E]", "?")
+                .replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)");
+    }
+
+    static String truncatePdfText(String value, int maxLength) {
+        String safe = value == null ? "" : value;
+        return safe.length() <= maxLength ? safe : safe.substring(0, maxLength - 1) + "...";
+    }
+
+    static String pdfNum(double value) {
+        return String.format(Locale.ROOT, "%.2f", value);
     }
 
     static String adminPage() throws AppException {
@@ -595,6 +813,11 @@ public class WebApp {
             b.append("<option value='").append(m.id()).append("'>").append(esc(m.title())).append("</option>");
         }
         b.append("</select></label>")
+                .append("<label class='field'>Theatre<select name='theatre'>");
+        for (String theatre : CinemaService.THEATRES) {
+            b.append("<option>").append(esc(theatre)).append("</option>");
+        }
+        b.append("</select></label>")
                 .append("<label class='field'>Show time<input name='time' placeholder='Sat 7:30 PM' required></label>")
                 .append("<label class='field'>Base Price (₹)<input name='price' type='number' step='1' min='1' placeholder='250' required></label>")
                 .append("</div><button class='btn gold' style='margin-top:12px'").append(movies.isEmpty() ? " disabled" : "").append(">+ Add Showtime</button></form></section></div>");
@@ -605,7 +828,7 @@ public class WebApp {
         if (movies.isEmpty()) {
             b.append("<div class='empty-state'><h3>No movies yet</h3><p>Add your first movie above to get started.</p></div>");
         } else {
-            b.append("<div class='table-wrap'><table><thead><tr><th>Movie</th><th>Genre</th><th>Duration</th><th>Showtimes</th><th>Action</th></tr></thead><tbody>");
+            b.append("<div class='table-wrap'><table><thead><tr><th>Movie</th><th>Genre</th><th>Duration</th><th>Theatre Showtimes</th><th>Action</th></tr></thead><tbody>");
             for (Movie m : movies) {
                 List<Show> ms = showsByMovie.getOrDefault(m.id(), List.of());
                 b.append("<tr><td><strong class='primary'>").append(esc(m.title())).append("</strong></td>")
@@ -616,7 +839,7 @@ public class WebApp {
                 } else {
                     for (Show s : ms) {
                         int sold = cinema.bookedSeats(s.id()).size();
-                        b.append("<span class='mini-show'>").append(esc(s.time()))
+                        b.append("<span class='mini-show'>").append(esc(s.theatre())).append(" · ").append(esc(s.time()))
                                 .append(" <b>").append(money(s.price())).append("</b>")
                                 .append("<span class='muted'>(").append(sold).append("/").append(SEATS_PER_SHOW).append(")</span></span>");
                     }
@@ -743,12 +966,13 @@ public class WebApp {
         } else {
             b.append("<div class='table-wrap'><table").append(idAttr).append("><thead><tr><th>Booking ID</th>");
             if (!customerView) b.append("<th>Customer</th>");
-            b.append("<th>Movie</th><th>Showtime</th><th>Seats</th><th>Total (incl. GST)</th><th>Payment</th><th>Actions</th></tr></thead><tbody>");
+            b.append("<th>Movie</th><th>Theatre</th><th>Showtime</th><th>Seats</th><th>Total (incl. GST)</th><th>Payment</th><th>Actions</th></tr></thead><tbody>");
             for (Booking x : list) {
                 b.append("<tr").append(isReportTable ? " data-report-row='1' data-mode='" + esc(x.mode()) + "'" : "").append(">")
                         .append("<td class='mono'><strong class='primary'>").append(esc(bookingCode(x.id()))).append("</strong></td>");
                 if (!customerView) b.append("<td>").append(esc(x.customer())).append("</td>");
                 b.append("<td><strong class='primary'>").append(esc(x.movie())).append("</strong></td>")
+                        .append("<td>").append(esc(x.theatre())).append("</td>")
                         .append("<td>").append(esc(x.time())).append("</td>")
                         .append("<td><div class='mini-shows'>");
                 for (String seat : sortedSeats(x.seats())) {
@@ -757,7 +981,8 @@ public class WebApp {
                 b.append("</div></td><td class='num'><strong style='color:var(--gold)'>").append(money(x.total())).append("</strong></td>")
                         .append("<td><span class='badge ").append(modeBadgeClass(x.mode())).append("'>").append(esc(x.mode())).append("</span></td>")
                         .append("<td><div class='actions-cell'>")
-                        .append("<a class='btn alt sm' href='/ticket?id=").append(x.id()).append("'>Ticket</a>");
+                        .append("<a class='btn alt sm' href='/ticket?id=").append(x.id()).append("'>Ticket</a>")
+                        .append("<a class='btn alt sm' href='/ticket.pdf?id=").append(x.id()).append("' download>PDF</a>");
                 if (customerView) {
                     b.append("<form method='post' action='/cancel' style='margin:0'")
                             .append(" data-confirm-title='Cancel booking?'")
@@ -770,7 +995,7 @@ public class WebApp {
                 b.append("</div></td></tr>");
             }
             if (isReportTable) {
-                b.append("<tr id='report-empty-filter' style='display:none'><td colspan='8' style='text-align:center;color:var(--muted);padding:24px'>No bookings match your filters.</td></tr>");
+                b.append("<tr id='report-empty-filter' style='display:none'><td colspan='9' style='text-align:center;color:var(--muted);padding:24px'>No bookings match your filters.</td></tr>");
             }
             b.append("</tbody></table></div>");
         }
@@ -865,6 +1090,16 @@ public class WebApp {
     static Movie movie(int id) throws AppException {
         for (Movie m : cinema.movies()) if (m.id() == id) return m;
         throw new AppException("Movie not found.");
+    }
+
+    static String posterUrl(Movie movie) {
+        return switch (movie.title().toLowerCase(Locale.ROOT)) {
+            case "interstellar" -> "https://image.tmdb.org/t/p/w500/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg";
+            case "3 idiots" -> "https://image.tmdb.org/t/p/w500/66A9MqXOyVFCssoloscw79z8Tew.jpg";
+            case "dune: part two" -> "https://image.tmdb.org/t/p/w500/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg";
+            case "spider-man: no way home" -> "https://image.tmdb.org/t/p/w500/1g0dhYtq4irTY1GPXvft6k4YLjm.jpg";
+            default -> "";
+        };
     }
 
     static User currentUser(HttpExchange ex) {
@@ -1018,6 +1253,15 @@ public class WebApp {
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         ex.sendResponseHeaders(code, bytes.length);
         try (OutputStream os = ex.getResponseBody()) { os.write(bytes); }
+    }
+
+    static void sendPdf(HttpExchange ex, int bookingId, byte[] pdf) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "application/pdf");
+        ex.getResponseHeaders().set("Content-Disposition",
+                "attachment; filename=\"CineBook-Ticket-" + bookingCode(bookingId) + ".pdf\"");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(200, pdf.length);
+        try (OutputStream os = ex.getResponseBody()) { os.write(pdf); }
     }
 
     static void redirect(HttpExchange ex, String location, String setCookie) throws IOException {

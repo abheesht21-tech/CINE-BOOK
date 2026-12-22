@@ -33,6 +33,12 @@ class AuthService {
 
 class CinemaService {
     static final double GST_RATE = 0.18;
+    static final List<String> THEATRES = List.of(
+            "PVR Nexus Centre City",
+            "PVR Mall of Mysore",
+            "INOX Mall of Mysore",
+            "DRC Cinemas"
+    );
 
     private final MovieDao movieDao = new MovieDao();
     private final ShowDao showDao = new ShowDao();
@@ -127,12 +133,13 @@ class CinemaService {
         try { movieDao.delete(movie.id()); } catch (SQLException e) { throw db(e); }
     }
 
-    void addShow(Movie movie, String time, String price) throws AppException {
-        if (movie == null || time.isBlank()) throw new AppException("Choose a movie and enter the show time.");
+    void addShow(Movie movie, String theatre, String time, String price) throws AppException {
+        if (movie == null || time.isBlank() || !THEATRES.contains(theatre))
+            throw new AppException("Choose a movie, a Mysuru theatre, and enter the show time.");
         try {
             double p = Double.parseDouble(price.trim());
             if (p <= 0 || p > 50000) throw new AppException("Price must be greater than Rs.0.");
-            showDao.add(movie.id(), time.trim(), round2(p));
+            showDao.add(movie.id(), theatre, time.trim(), round2(p));
         } catch (NumberFormatException e) {
             throw new AppException("Price must be a number.");
         } catch (SQLException e) { throw db(e); }

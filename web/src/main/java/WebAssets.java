@@ -606,10 +606,20 @@ class WebAssets {
               justify-content: space-between;
               overflow: hidden;
             }
+            .poster-art {
+              position: absolute;
+              inset: 0;
+              z-index: 0;
+              width: 100%;
+              height: 100%;
+              object-fit: cover;
+              opacity: 0.72;
+            }
             .poster::after {
               content: '';
               position: absolute;
               inset: 0;
+              z-index: 1;
               background: linear-gradient(to top, rgba(16, 16, 25, 0.92), transparent 62%);
               pointer-events: none;
             }
@@ -734,6 +744,14 @@ class WebAssets {
               border-color: rgba(245, 185, 66, 0.48);
               color: #fff;
               transform: translateX(3px);
+            }
+            .show-chip .st-theatre {
+              display: block;
+              margin-bottom: 2px;
+              color: var(--gold);
+              font-size: 10.5px;
+              font-weight: 700;
+              letter-spacing: 0.025em;
             }
             .show-chip .st-time { font-weight: 600; font-size: 13.5px; display: block; }
             .show-chip .st-avail { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
@@ -1239,6 +1257,43 @@ class WebAssets {
               color: var(--ink-soft);
             }
             .mini-show b { color: var(--gold); font-weight: 600; }
+
+            /* ===== MYSURU THEATRES ===== */
+            .theatre-section { margin: 38px 0 12px; scroll-margin-top: 88px; }
+            .theatre-grid {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+              gap: 14px;
+            }
+            .venue-card { padding: 18px; }
+            .venue-heading { display: flex; align-items: center; gap: 12px; }
+            .venue-heading h3 { margin: 0; font-size: 15px; }
+            .venue-heading .muted { font-size: 12px; }
+            .venue-icon {
+              display: grid;
+              place-items: center;
+              width: 38px;
+              height: 38px;
+              flex: 0 0 38px;
+              border-radius: 12px;
+              color: var(--gold);
+              background: rgba(245, 185, 66, 0.1);
+            }
+            .venue-movies { list-style: none; padding: 0; margin: 14px 0 0; }
+            .venue-movies li { border-top: 1px solid var(--border); }
+            .venue-movies li a {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 10px;
+              padding: 10px 0;
+              color: var(--ink);
+              text-decoration: none;
+            }
+            .venue-movies li a:hover span { color: var(--gold); }
+            .venue-movies li span { font-size: 12.5px; font-weight: 600; }
+            .venue-movies li small { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
+            .venue-movies .venue-empty { padding-top: 12px; border-top: 1px solid var(--border); font-size: 12px; }
 
             /* ===== DIGITAL TICKET / RECEIPT ===== */
             .ticket-page { max-width: 780px; margin: 0 auto; }
@@ -2169,24 +2224,25 @@ class WebAssets {
                       ctx.font = 'bold 22px sans-serif';
                       ctx.fillText(String(val || '').slice(0, 26), x, y + 32);
                     }
-                    drawField('Showtime', t.time, 62, 294);
-                    drawField('Customer', t.customer, 420, 294);
-                    drawField('Booking ID', t.code, 62, 392);
-                    drawField('Booked On', t.created, 420, 392);
+                    drawField('Theatre', t.theatre, 62, 294);
+                    drawField('Showtime', t.time, 420, 294);
+                    drawField('Customer', t.customer, 62, 374);
+                    drawField('Booking ID', t.code, 420, 374);
+                    drawField('Booked On', t.created, 62, 442);
 
                     // Seats row
                     ctx.fillStyle = '#8b8ba3';
                     ctx.font = 'bold 13px sans-serif';
-                    ctx.fillText('SEATS', 62, 480);
+                    ctx.fillText('SEATS', 62, 492);
                     var sx = 62;
                     (t.seats || []).forEach(function (s) {
                       ctx.fillStyle = 'rgba(245,185,66,0.18)';
-                      ctx.fillRect(sx, 494, 58, 38);
+                      ctx.fillRect(sx, 506, 58, 38);
                       ctx.strokeStyle = 'rgba(245,185,66,0.65)';
-                      ctx.strokeRect(sx, 494, 58, 38);
+                      ctx.strokeRect(sx, 506, 58, 38);
                       ctx.fillStyle = '#f5b942';
                       ctx.font = 'bold 18px monospace';
-                      ctx.fillText(s, sx + 15, 519);
+                      ctx.fillText(s, sx + 15, 531);
                       sx += 68;
                     });
 

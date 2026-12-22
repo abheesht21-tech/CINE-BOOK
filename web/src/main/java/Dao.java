@@ -25,7 +25,8 @@ class Database {
                     + "title TEXT NOT NULL, genre TEXT, duration INTEGER)");
             st.execute("CREATE TABLE IF NOT EXISTS shows(id INTEGER PRIMARY KEY AUTOINCREMENT, "
                     + "movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE, "
-                    + "show_time TEXT NOT NULL, price REAL NOT NULL)");
+                    + "show_time TEXT NOT NULL, price REAL NOT NULL, "
+                    + "theatre TEXT NOT NULL DEFAULT 'PVR Nexus Centre City')");
             st.execute("CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT, "
                     + "user_id INTEGER NOT NULL REFERENCES users(id), "
                     + "show_id INTEGER NOT NULL REFERENCES shows(id) ON DELETE CASCADE, "
@@ -34,6 +35,7 @@ class Database {
             st.execute("CREATE TABLE IF NOT EXISTS booking_seats(booking_id INTEGER NOT NULL "
                     + "REFERENCES bookings(id) ON DELETE CASCADE, show_id INTEGER NOT NULL, "
                     + "seat TEXT NOT NULL, UNIQUE(show_id, seat))");
+            ensureColumn(c, "shows", "theatre", "TEXT NOT NULL DEFAULT 'PVR Nexus Centre City'");
         }
         UserDao users = new UserDao();
         if (users.count() == 0) users.create("Administrator", "admin", System.getenv().getOrDefault("ADMIN_PASSWORD", "admin123"), Role.ADMIN);
@@ -44,10 +46,56 @@ class Database {
             int m1 = movies.add("Interstellar", "Sci-Fi", 169);
             int m2 = movies.add("KGF Chapter 2", "Action", 168);
             int m3 = movies.add("3 Idiots", "Comedy", 170);
-            shows.add(m1, "Today 6:30 PM", 250);
-            shows.add(m1, "Tomorrow 10:00 AM", 180);
-            shows.add(m2, "Today 9:00 PM", 220);
-            shows.add(m3, "Tomorrow 2:00 PM", 150);
+            shows.add(m1, "PVR Nexus Centre City", "Today 6:30 PM", 250);
+            shows.add(m1, "PVR Mall of Mysore", "Tomorrow 10:00 AM", 180);
+            shows.add(m2, "DRC Cinemas", "Today 9:00 PM", 220);
+            shows.add(m3, "INOX Mall of Mysore", "Tomorrow 2:00 PM", 150);
+        }
+
+        ShowDao shows = new ShowDao();
+        String[][] newMovies = {
+                {"Dune: Part Two", "Sci-Fi / Adventure", "166", "240"},
+                {"Spider-Man: No Way Home", "Action / Adventure", "148", "260"},
+                {"Avengers: Doomsday", "Action / Sci-Fi", "150", "280"}
+        };
+        for (String[] seed : newMovies) {
+            Movie movie = null;
+            for (Movie current : movies.all()) {
+                if (current.title().equalsIgnoreCase(seed[0])) {
+                    movie = current;
+                    break;
+                }
+            }
+            if (movie == null) {
+                int id = movies.add(seed[0], seed[1], Integer.parseInt(seed[2]));
+                movie = new Movie(id, seed[0], seed[1], Integer.parseInt(seed[2]));
+            }
+            boolean hasShow = false;
+            for (Show show : shows.all()) {
+                if (show.movie().id() == movie.id()) {
+                    hasShow = true;
+                    break;
+                }
+            }
+            if (!hasShow) {
+                double price = Double.parseDouble(seed[3]);
+                shows.add(movie.id(), "PVR Nexus Centre City", "Today 6:30 PM", price);
+                shows.add(movie.id(), "PVR Mall of Mysore", "Tomorrow 6:00 PM", price - 20);
+                shows.add(movie.id(), "INOX Mall of Mysore", "Today 9:00 PM", price);
+                shows.add(movie.id(), "DRC Cinemas", "Tomorrow 2:00 PM", price - 10);
+            }
+        }
+    }
+
+    private static void ensureColumn(Connection c, String table, String column, String definition) throws SQLException {
+        boolean found = false;
+        try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) if (column.equals(rs.getString("name"))) found = true;
+        }
+        if (!found) {
+            try (Statement st = c.createStatement()) {
+                st.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+            }
         }
     }
 }
@@ -128,20 +176,22 @@ class ShowDao {
     List<Show> all() throws SQLException {
         List<Show> list = new ArrayList<>();
         try (Connection c = Database.connect(); Statement st = c.createStatement();
-             ResultSet rs = st.executeQuery("SELECT s.id, s.show_time, s.price, m.id, m.title, m.genre, m.duration "
+             ResultSet rs = st.executeQuery("SELECT s.id, s.theatre, s.show_time, s.price, m.id, m.title, m.genre, m.duration "
                      + "FROM shows s JOIN movies m ON m.id = s.movie_id ORDER BY m.title, s.id")) {
             while (rs.next()) list.add(new Show(rs.getInt(1),
-                    new Movie(rs.getInt(4), rs.getString(5), rs.getString(6), rs.getInt(7)), rs.getString(2), rs.getDouble(3)));
+                    new Movie(rs.getInt(5), rs.getString(6), rs.getString(7), rs.getInt(8)),
+                    rs.getString(2), rs.getString(3), rs.getDouble(4)));
         }
         return list;
     }
 
-    void add(int movieId, String time, double price) throws SQLException {
+    void add(int movieId, String theatre, String time, double price) throws SQLException {
         try (Connection c = Database.connect(); PreparedStatement ps = c.prepareStatement(
-                "INSERT INTO shows(movie_id, show_time, price) VALUES(?,?,?)")) {
+                "INSERT INTO shows(movie_id, theatre, show_time, price) VALUES(?,?,?,?)")) {
             ps.setInt(1, movieId);
-            ps.setString(2, time);
-            ps.setDouble(3, price);
+            ps.setString(2, theatre);
+            ps.setString(3, time);
+            ps.setDouble(4, price);
             ps.executeUpdate();
         }
     }
@@ -150,7 +200,7 @@ class ShowDao {
 class BookingDao {
     private static final String SELECT =
             "SELECT b.id, u.full_name, m.title, s.show_time, "
-          + "(SELECT GROUP_CONCAT(seat, ' ') FROM booking_seats WHERE booking_id = b.id), b.total, b.mode, b.created "
+          + "(SELECT GROUP_CONCAT(seat, ' ') FROM booking_seats WHERE booking_id = b.id), b.total, b.mode, b.created, s.theatre "
           + "FROM bookings b JOIN users u ON u.id = b.user_id JOIN shows s ON s.id = b.show_id "
           + "JOIN movies m ON m.id = s.movie_id ";
 
@@ -208,7 +258,7 @@ class BookingDao {
             if (param != null) ps.setInt(1, param);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) list.add(new Booking(rs.getInt(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                        rs.getString(5), rs.getDouble(6), rs.getString(7), rs.getString(8)));
+                        rs.getString(5), rs.getDouble(6), rs.getString(7), rs.getString(8), rs.getString(9)));
             }
         }
         return list;
