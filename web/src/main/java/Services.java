@@ -32,15 +32,27 @@ class AuthService {
 }
 
 class CinemaService {
+    static final double GST_RATE = 0.18;
+
     private final MovieDao movieDao = new MovieDao();
     private final ShowDao showDao = new ShowDao();
     private final BookingDao bookingDao = new BookingDao();
+
+    static double round2(double value) { return Math.round(value * 100.0) / 100.0; }
+    static double gstOf(double subtotal) { return round2(subtotal * GST_RATE); }
+    static double totalWithGst(double subtotal) { return round2(subtotal + gstOf(subtotal)); }
+    static double subtotalFromTotal(double total) { return round2(total / (1.0 + GST_RATE)); }
+    static double gstFromTotal(double total) { return round2(total - subtotalFromTotal(total)); }
 
     private static AppException db(SQLException e) { return new AppException("Database error: " + e.getMessage()); }
 
     // ----- browsing -----
     List<Movie> movies() throws AppException {
         try { return movieDao.all(); } catch (SQLException e) { throw db(e); }
+    }
+
+    List<Show> allShows() throws AppException {
+        try { return showDao.all(); } catch (SQLException e) { throw db(e); }
     }
 
     List<Show> shows(int movieId) throws AppException {
@@ -66,15 +78,27 @@ class CinemaService {
         for (String seat : seats)
             if (!seat.matches("[A-E][1-8]")) throw new AppException("Invalid seat: " + seat);
         if (new java.util.HashSet<>(seats).size() != seats.size()) throw new AppException("Duplicate seats selected.");
-        Payment payment = Payment.of(mode, show.price() * seats.size(), detail);   // factory
+        List<String> sortedSeats = seats.stream()
+                .sorted(java.util.Comparator.comparingInt((String s) -> s.charAt(0))
+                        .thenComparingInt(s -> Integer.parseInt(s.substring(1))))
+                .toList();
+        double subtotal = round2(show.price() * sortedSeats.size());
+        double total = totalWithGst(subtotal);
+        Payment payment = Payment.of(mode, total, detail);                         // factory
         payment.process();                                                         // polymorphic call
         try {
-            return bookingDao.create(user.getId(), show.id(), seats, payment.amount(), payment.mode());
+            return bookingDao.create(user.getId(), show.id(), sortedSeats, payment.amount(), payment.mode());
         } catch (SQLException e) {
             if (String.valueOf(e.getMessage()).contains("UNIQUE"))
                 throw new SeatUnavailableException("Sorry, one of those seats was just taken. Please pick again.");
             throw db(e);
         }
+    }
+
+    Booking bookingById(int bookingId, User user) throws AppException {
+        List<Booking> list = user.getRole() == Role.ADMIN ? allBookings() : bookingsOf(user.getId());
+        for (Booking b : list) if (b.id() == bookingId) return b;
+        throw new AppException("Booking not found.");
     }
 
     List<Booking> bookingsOf(int userId) throws AppException {
@@ -91,7 +115,9 @@ class CinemaService {
     void addMovie(String title, String genre, String duration) throws AppException {
         if (title.isBlank()) throw new AppException("Movie title is required.");
         try {
-            movieDao.add(title.trim(), genre.trim(), Integer.parseInt(duration.trim()));
+            int mins = Integer.parseInt(duration.trim());
+            if (mins <= 0 || mins > 600) throw new AppException("Duration must be between 1 and 600 minutes.");
+            movieDao.add(title.trim(), genre.trim(), mins);
         } catch (NumberFormatException e) {
             throw new AppException("Duration must be a number of minutes.");
         } catch (SQLException e) { throw db(e); }
@@ -104,7 +130,9 @@ class CinemaService {
     void addShow(Movie movie, String time, String price) throws AppException {
         if (movie == null || time.isBlank()) throw new AppException("Choose a movie and enter the show time.");
         try {
-            showDao.add(movie.id(), time.trim(), Double.parseDouble(price.trim()));
+            double p = Double.parseDouble(price.trim());
+            if (p <= 0 || p > 50000) throw new AppException("Price must be greater than Rs.0.");
+            showDao.add(movie.id(), time.trim(), round2(p));
         } catch (NumberFormatException e) {
             throw new AppException("Price must be a number.");
         } catch (SQLException e) { throw db(e); }
